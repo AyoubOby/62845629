@@ -359,7 +359,7 @@ function addSkid(a,b){
 }
 
 /* ---------- saved data and settings ---------- */
-const DEFSET={quality:isTouch?'Medium':'High',vol:70,engine:80,tyres:70,units:'km/h',sens:100,cam:'Near',fov:'Normal',minimap:'On',autoGas:'Off',assist:'On',size:100,side:'Normal'};
+const DEFSET={quality:isTouch?'Medium':'High',vol:70,engine:80,tyres:70,units:'km/h',sens:100,cam:'Near',fov:'Normal',minimap:'On',autoGas:'Off',assist:'On',size:100,side:'Normal',pos:{}};
 const stored=load('driftking.v2',{});
 const data={car:stored.car||0,map:stored.map||0,time:stored.time||'Sunset',mode:stored.mode||'attack',mods:stored.mods||{},best:stored.best||{},set:Object.assign({},DEFSET,stored.set)};
 if(!stored.best){const old=load('driftking.best',0);if(old)data.best.forest=old}
@@ -390,6 +390,50 @@ const TIMES={Sunset:{sky:0xf08a6a,fog:[120,620],hemi:.65,sun:.95,sc:0xffc08a,dir
   Day:{sky:0x8ecbff,fog:[180,800],hemi:.8,sun:.85,sc:0xffffff,dir:[30,80,20],head:0},
   Night:{sky:0x0b0e24,fog:[60,420],hemi:.38,sun:.32,sc:0x9fb4ff,dir:[-40,60,-20],head:1.6}};
 let sunDir=new T.Vector3(),lastPR='';
+/* ---------- button editor: S.pos[key]=[x,y,size], x and y as fractions of the screen ---------- */
+function placePads(){
+  document.querySelectorAll('#touch .pad').forEach(p=>{
+    const [x,y,z]=(S.pos||{})[p.dataset.k]||[0,0,1];
+    p.style.translate=x*innerWidth+'px '+y*innerHeight+'px';p.style.scale=z;
+  });
+}
+addEventListener('resize',()=>placePads());
+function editPads(){
+  const box=$('touch'),pads=[...box.querySelectorAll('.pad')],wasHidden=box.hidden;
+  const screens=[...document.querySelectorAll('.screen')].filter(e=>!e.hidden);
+  screens.forEach(e=>e.style.visibility='hidden');
+  box.hidden=false;const play=$('play'),playHidden=play.hidden;play.hidden=false;const oldZ=box.style.zIndex;box.style.zIndex=50;
+  S.pos={...S.pos};
+  let sel=null,drag=null;
+  const bar=document.createElement('div');
+  bar.id='padEdit';
+  bar.style.cssText='position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:6px;align-items:center;background:var(--panel);padding:10px;border-radius:12px;white-space:nowrap';
+  const info=document.createElement('div'),row=document.createElement('div');
+  info.textContent='Drag a button to move it';row.style.cssText='display:flex;gap:6px';
+  bar.append(info,row);
+  const add=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;row.append(b)};
+  const get=p=>(S.pos[p.dataset.k]||[0,0,1]).slice();
+  const mark=p=>{sel=p;pads.forEach(q=>q.style.borderColor=q===p?'var(--hot)':'');info.textContent='Selected: '+p.dataset.k.toUpperCase()};
+  const grow=d=>{if(!sel)return;const v=get(sel);v[2]=Math.min(1.6,Math.max(.6,v[2]+d));S.pos[sel.dataset.k]=v;placePads()};
+  const down=e=>{e.preventDefault();e.stopPropagation();const p=e.currentTarget;mark(p);p.setPointerCapture(e.pointerId);
+    const r=p.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,v:get(p),r}};
+  const move=e=>{if(!drag||e.pointerId!==drag.id)return;
+    const {r,v}=drag;
+    const dx=Math.min(innerWidth-r.right,Math.max(-r.left,e.clientX-drag.x));
+    const dy=Math.min(innerHeight-r.bottom,Math.max(-r.top,e.clientY-drag.y));
+    S.pos[sel.dataset.k]=[v[0]+dx/innerWidth,v[1]+dy/innerHeight,v[2]];placePads()};
+  const up=()=>{drag=null};
+  const ev={pointerdown:down,pointermove:move,pointerup:up,pointercancel:up};
+  pads.forEach(p=>{for(const k in ev)p.addEventListener(k,ev[k])});
+  add('Smaller',()=>grow(-.1));add('Bigger',()=>grow(.1));
+  add('Reset',()=>{S.pos={};placePads()});
+  add('Done',()=>{
+    pads.forEach(p=>{p.style.borderColor='';for(const k in ev)p.removeEventListener(k,ev[k])});
+    bar.remove();box.hidden=wasHidden;play.hidden=playHidden;box.style.zIndex=oldZ;
+    screens.forEach(e=>e.style.visibility='');persist();
+  });
+  document.body.append(bar);
+}
 function applySettings(){
   const t=TIMES[data.time]||TIMES.Sunset;
   scene.background=new T.Color(t.sky);scene.fog=new T.Fog(t.sky,t.fog[0],t.fog[1]);
@@ -399,7 +443,7 @@ function applySettings(){
   renderer.shadowMap.enabled=shadows;sun.castShadow=shadows;
   if(lastPR!==S.quality){lastPR=S.quality;scene.traverse(m=>{if(m.material)m.material.needsUpdate=true})}
   if(master)master.gain.value=S.vol/100*.7;
-  $('touch').style.setProperty('--s',S.size/100);$('touch').classList.toggle('swap',S.side==='Swapped');
+  $('touch').style.setProperty('--s',S.size/100);$('touch').classList.toggle('swap',S.side==='Swapped');placePads();
   $('map').hidden=S.minimap==='Off';$('unit').textContent=S.units.toUpperCase();
   resize();
 }
@@ -534,6 +578,7 @@ const SCREENS={
       el('h3',{},'Sound'),range('Master volume','vol',0,100),range('Engine','engine',0,100),range('Tyre screech','tyres',0,100),
       el('h3',{},'Driving'),range('Steering sensitivity','sens',60,140),pick('Drift assist','assist',['On','Off']),pick('Auto gas','autoGas',['Off','On']),pick('Speed units','units',['km/h','mph']),
       el('h3',{},'Touch buttons'),range('Button size','size',70,130),pick('Layout','side',['Normal','Swapped']),
+      btn('Move and resize buttons',editPads,'big'),
       btn('Toggle full screen',()=>{document.fullscreenElement?document.exitFullscreen():fullscreen()}),
       btn('Restore default settings',()=>{Object.assign(S,DEFSET);persist();applySettings();render()})];
   },
