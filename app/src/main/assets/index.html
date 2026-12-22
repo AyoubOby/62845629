@@ -133,6 +133,30 @@ const MAPS=[
 ];
 const N=800, HW=9, WALL=13;
 let P=[],TAN=[],NOR=[],MAP_=MAPS[0],world=null;
+/* ---------- open drift lot beside each track ---------- */
+let LOT=null;
+const lotUV=(x,z)=>{const dx=x-LOT.x,dz=z-LOT.z;return[dx*LOT.tx+dz*LOT.tz,dx*LOT.nx+dz*LOT.nz]};
+const lotAt=(u,v)=>[LOT.x+LOT.tx*u+LOT.nx*v,LOT.z+LOT.tz*u+LOT.nz*v];
+const inLot=(x,z,pad=0)=>{if(!LOT)return false;const [u,v]=lotUV(x,z);return Math.abs(u)<LOT.L/2+pad&&v>8-pad&&v<LOT.far+pad};
+function findLot(){
+  // biggest free rectangle next to a fairly straight piece of track, away from the start line
+  for(const [L,D] of [[100,80],[90,65],[75,55],[60,45],[50,35],[40,30]]){
+    let best=null;
+    for(let i=70;i<N-50;i+=4)for(const s of [-1,1]){
+      const l={x:P[i].x,z:P[i].z,tx:TAN[i].x,tz:TAN[i].z,nx:NOR[i].x*s,nz:NOR[i].z*s,L,far:WALL+D,i,s};
+      LOT=l;
+      let ok=[[-L/2,l.far],[L/2,l.far]].every(([u,v])=>lotAt(u,v).every(q=>Math.abs(q)<300)),bend=0;
+      for(let j=0;j<N&&ok;j++){
+        const [u,v]=lotUV(P[j].x,P[j].z),gap=Math.min(Math.abs(j-i),N-Math.abs(j-i)),near=gap<90&&Math.abs(u)<L/2+2&&Math.abs(v)<14;
+        if(near){if(v>3||v<-4)ok=false;bend+=Math.abs(v)}
+        else if(Math.abs(u)<L/2+WALL+3&&v>0&&v<l.far+WALL+3)ok=false;
+      }
+      if(ok&&(!best||bend<best.bend))best={...l,bend};
+    }
+    if(best)return LOT=best;
+  }
+  return LOT=null;
+}
 function buildMap(m){
   if(world){scene.remove(world);world.traverse(o=>{o.geometry?.dispose();if(o.material){o.material.map?.dispose();o.material.dispose()}})}
   MAP_=m;world=new T.Group();scene.add(world);
@@ -151,6 +175,7 @@ function buildMap(m){
   }
   TAN=P.map((p,i)=>P[(i+1)%N].clone().sub(P[(i-1+N)%N]).normalize());
   NOR=TAN.map(t=>new T.Vector3(-t.z,0,t.x));
+  findLot();
   const vmat=basic=>new (basic?T.MeshBasicMaterial:T.MeshLambertMaterial)({vertexColors:true,side:T.DoubleSide});
   function ribbon(pts,colorFn,mat){
     const pos=[],col=[],c=new T.Color();
@@ -172,20 +197,37 @@ function buildMap(m){
   flat(-.18,.18,.05,i=>i%8<4?0xf2f2f2:m.road[0]);
   for(const s of [-1,1]){
     flat(s*HW,s*(HW+1.3),.06,i=>m.curb[i%6<3?0:1]);
-    ribbon(i=>[at(i,s*(WALL+.9),0),at(i,s*(WALL+.9),1)],i=>i%10<5?0xd9dbe4:0x2b3a8c,vmat());
-    ribbon(i=>[at(i,s*(WALL+.9),1),at(i,s*(WALL+.9),1.18)],()=>s<0?0x2ee6d6:0xff3d8b,vmat(true));
+    // leave the barrier open where the lot joins the track
+    const open=i=>LOT&&s===LOT.s&&inLot(P[i].x+NOR[i].x*s*(WALL+.9),P[i].z+NOR[i].z*s*(WALL+.9));
+    const wall=(a,b)=>i=>[at(i,s*(WALL+.9),open(i)?0:a),at(i,s*(WALL+.9),open(i)?0:b)];
+    ribbon(wall(0,1),i=>i%10<5?0xd9dbe4:0x2b3a8c,vmat());
+    ribbon(wall(1,1.18),()=>s<0?0x2ee6d6:0xff3d8b,vmat(true));
   }
   const lam=(c,x)=>new T.MeshLambertMaterial(Object.assign({color:c},x));
   const add=(g,mat,x,y,z)=>{const o=new T.Mesh(g,mat);o.position.set(x,y,z);world.add(o);return o};
   const ground=add(new T.PlaneGeometry(m.sea?700:2000,m.sea?680:2000),lam(m.ground),0,-.05,0);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;
   if(m.sea){const sea=add(new T.PlaneGeometry(3000,3000),lam(0x1c8fb8),0,-1,0);sea.rotation.x=-Math.PI/2}
 
+  if(LOT){
+    const yaw=Math.atan2(LOT.nx,LOT.nz),D=LOT.far-HW;
+    const box=(w,h,d,u,v,y,mat)=>{const [x,z]=lotAt(u,v),o=add(new T.BoxGeometry(w,h,d),mat,x,y,z);o.rotation.y=yaw;o.receiveShadow=true;return o};
+    box(LOT.L,.04,D,0,HW+D/2,0,lam(m.road[1]));
+    const edge=lam(0xd9dbe4),run=LOT.far-WALL;
+    box(LOT.L+1,1.1,.8,0,LOT.far+.4,.55,edge);
+    for(const k of [-1,1])box(.8,1.1,run,k*(LOT.L/2+.4),WALL+run/2,.55,edge);
+    // old donut marks
+    const mark=new T.MeshBasicMaterial({color:0x111116,transparent:true,opacity:.35,depthWrite:false});
+    for(const [u,v] of [[-.25,.55],[.22,.7],[.18,.4]])for(const r of [5,6.5]){
+      const [x,z]=lotAt(u*LOT.L,WALL+v*run),o=add(new T.RingGeometry(r,r+.45,48),mark,x,.05,z);o.rotation.x=-Math.PI/2;
+    }
+  }
+
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
   const far=(x,z,d)=>{for(let i=0;i<N;i+=4)if((P[i].x-x)**2+(P[i].z-z)**2<d*d)return false;return true};
   const city=m.scenery==='city', spots=[], want=city?150:m.scenery==='cactus'?170:300;
   for(let t=0;t<6000&&spots.length<want;t++){
     const x=rnd()*640-320,z=rnd()*620-310,s=.7+rnd()*.9;
-    if(far(x,z,WALL+(city?17:7)))spots.push([x,z,s,rnd()]);
+    if(far(x,z,WALL+(city?17:7))&&!inLot(x,z,city?14:10))spots.push([x,z,s,rnd()]);
   }
   const d=new T.Object3D();
   function many(geo,mat,fn,list=spots){
@@ -214,7 +256,7 @@ function buildMap(m){
     const tex=new T.CanvasTexture(cv),g=new T.BoxGeometry(1,1,1);g.translate(0,.5,0);
     many(g,new T.MeshLambertMaterial({color:0x2a2e48,emissive:0xffffff,emissiveMap:tex}),([x,z,s,r])=>{d.position.set(x,0,z);d.scale.set(9+r*8,12+r*s*45,9+s*5)});
   }
-  const poles=[];for(let i=0;i<N;i+=32){const o=(i%64?1:-1)*(WALL+2.5);poles.push([P[i].x+NOR[i].x*o,P[i].z+NOR[i].z*o])}
+  const poles=[];for(let i=0;i<N;i+=32){const o=(i%64?1:-1)*(WALL+2.5);const px=P[i].x+NOR[i].x*o,pz=P[i].z+NOR[i].z*o;if(!inLot(px,pz,2))poles.push([px,pz])}
   many(new T.CylinderGeometry(.18,.25,9,6),lam(0x2c2f3d),([x,z])=>put(x,4.5,z),poles);
   many(new T.SphereGeometry(.7,8,6),new T.MeshBasicMaterial({color:0xfff0b0}),([x,z])=>put(x,9.2,z),poles);
   const mt=lam(m.mt,{flatShading:true});
@@ -670,7 +712,7 @@ let countdown=0,raceTime=0,prog=0,laps=3,finished=0,goAt=0,racers=[];
 function toast(msg,col){const t=$('toast');t.textContent=msg;t.style.color=col||'var(--fg)';t.style.opacity=1;toastT=1.6}
 let snap=true;
 function place(i){
-  Object.assign(car_,{x:P[i].x,z:P[i].z,h:Math.atan2(TAN[i].x,TAN[i].z),vx:0,vz:0,yaw:0,steer:0,idx:i});
+  Object.assign(car_,{x:P[i].x,z:P[i].z,h:Math.atan2(TAN[i].x,TAN[i].z),vx:0,vz:0,yaw:0,steer:0,idx:i,lot:false});
   lastSkid=[null,null];snap=true;
 }
 function respawn(){pending=0;mult=1;chain=0;place(car_.idx)}
@@ -958,7 +1000,17 @@ function step(dt){
   let di=bi-c.idx;if(di>N/2)di-=N;if(di<-N/2)di+=N;prog+=di;
   c.idx=bi;
   const n=NOR[bi],off=(c.x-P[bi].x)*n.x+(c.z-P[bi].z)*n.z,lim=WALL-.4;
-  if(Math.abs(off)>lim){
+  const free=inLot(c.x,c.z,-.8);
+  if(!free&&c.lot&&Math.abs(off)>lim){
+    // hit the edge of the drift lot
+    let [u,w]=lotUV(c.x,c.z);
+    const bounce=(ax,az,side)=>{const out=(c.vx*ax+c.vz*az)*side;if(out>0){c.vx-=ax*side*out*1.35;c.vz-=az*side*out*1.35;c.vx*=.93;c.vz*=.93}};
+    const mu=LOT.L/2-.9,mw=LOT.far-.9;
+    if(Math.abs(u)>mu){bounce(LOT.tx,LOT.tz,Math.sign(u));u=Math.sign(u)*mu}
+    if(w>mw){bounce(LOT.nx,LOT.nz,1);w=mw}
+    [c.x,c.z]=lotAt(u,w);
+  }else if(!free&&Math.abs(off)>lim){
+    c.lot=false;
     const s=Math.sign(off),push=Math.abs(off)-lim;c.x-=n.x*s*push;c.z-=n.z*s*push;
     const out=(c.vx*n.x+c.vz*n.z)*s;
     if(out>0){
@@ -966,6 +1018,8 @@ function step(dt){
       if(out>5){if(pending>100)toast('CRASH! Combo lost','var(--bad)');pending=0;mult=1;chain=0}
     }
   }
+
+  if(free)c.lot=true;else if(Math.abs(off)<=lim)c.lot=false;
 
   // scoring
   const sliding=speed>11&&Math.abs(slip)>.2&&vf>0;
@@ -992,6 +1046,7 @@ function drawMap(){
   const s=.45,c=130;mx.clearRect(0,0,260,260);
   mx.beginPath();P.forEach((p,i)=>i?mx.lineTo(c-p.x*s,c-p.z*s):mx.moveTo(c-p.x*s,c-p.z*s));mx.closePath();
   mx.strokeStyle='#ffffffaa';mx.lineWidth=8;mx.stroke();
+  if(LOT){mx.fillStyle='#ffffff55';mx.beginPath();[[-.5,HW],[.5,HW],[.5,LOT.far],[-.5,LOT.far]].forEach(([u,v])=>{const [x,z]=lotAt(u*LOT.L,v);mx.lineTo(c-x*s,c-z*s)});mx.fill()}
   for(const r of racers){mx.fillStyle='#ff3d8b';mx.beginPath();mx.arc(c-r.x*s,c-r.z*s,7,0,7);mx.fill()}
   mx.fillStyle='#ffcc1f';mx.beginPath();mx.arc(c-car_.x*s,c-car_.z*s,9,0,7);mx.fill();
 }
