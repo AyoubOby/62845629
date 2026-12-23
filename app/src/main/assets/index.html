@@ -683,24 +683,60 @@ addEventListener('contextmenu',e=>e.preventDefault());
 const clearInput=()=>{for(const k in keys)keys[k]=false;fingers.clear();refreshTouch()};
 
 /* ---------- audio ---------- */
-let ac,master,o1,o2,engG,engF,squealG;
+let ac,master,o1,o2,lope,engG,engF,hissG,hissF,squealG,noiseBuf;
+let rev=0,lastGear=0,hadGas=false,hadNitro=false,flash=0,popWait=0,pops=[];
 function initAudio(){
   if(ac){ac.resume();return}
   const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
-  ac=new C();master=ac.createGain();master.gain.value=S.vol/100*.7;master.connect(ac.destination);
-  engF=ac.createBiquadFilter();engF.type='lowpass';engF.frequency.value=600;engG=ac.createGain();engG.gain.value=0;engF.connect(engG).connect(master);
-  o1=ac.createOscillator();o1.type='sawtooth';o2=ac.createOscillator();o2.type='square';o1.connect(engF);o2.connect(engF);o1.start();o2.start();
-  const buf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate),d=buf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
-  const n=ac.createBufferSource();n.buffer=buf;n.loop=true;const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=1500;f.Q.value=6;
-  squealG=ac.createGain();squealG.gain.value=0;n.connect(f).connect(squealG).connect(master);n.start();
+  ac=new C();master=ac.createGain();master.gain.value=S.vol/100*.7;
+  const comp=ac.createDynamicsCompressor();master.connect(comp).connect(ac.destination);
+  noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  const noise=()=>{const n=ac.createBufferSource();n.buffer=noiseBuf;n.loop=true;n.start();return n};
+  // engine: two harmonic-rich voices, distorted, with a firing "lope"
+  const re=new Float32Array(24),im=new Float32Array(24);
+  for(let i=1;i<24;i++)im[i]=(i%2?1:.7)/Math.pow(i,.9)*(.6+.4*Math.abs(Math.sin(i*2.3)));
+  const wave=ac.createPeriodicWave(re,im);
+  const shape=ac.createWaveShaper(),curve=new Float32Array(1024);for(let i=0;i<1024;i++)curve[i]=Math.tanh((i/511.5-1)*2.5);shape.curve=curve;
+  const am=ac.createGain();am.gain.value=.75;
+  engF=ac.createBiquadFilter();engF.type='lowpass';engF.frequency.value=600;engF.Q.value=1.5;engG=ac.createGain();engG.gain.value=0;
+  o1=ac.createOscillator();o2=ac.createOscillator();
+  for(const [o,v] of [[o1,.6],[o2,.5]]){o.setPeriodicWave(wave);const g=ac.createGain();g.gain.value=v;o.connect(g).connect(shape);o.start()}
+  shape.connect(am).connect(engF).connect(engG).connect(master);
+  lope=ac.createOscillator();const depth=ac.createGain();depth.gain.value=.25;lope.connect(depth).connect(am.gain);lope.start();
+  hissF=ac.createBiquadFilter();hissF.type='bandpass';hissF.Q.value=.9;hissG=ac.createGain();hissG.gain.value=0;noise().connect(hissF).connect(hissG).connect(master);
+  const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=1500;f.Q.value=6;
+  squealG=ac.createGain();squealG.gain.value=0;noise().connect(f).connect(squealG).connect(master);
 }
-function sound(speed,gas,slide){
+function bang(){
+  const t=ac.currentTime,loud=(.7+Math.random()*.5)*S.engine/80;
+  const n=ac.createBufferSource();n.buffer=noiseBuf;const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=900+Math.random()*2200;
+  const g=ac.createGain();g.gain.setValueAtTime(loud,t);g.gain.exponentialRampToValueAtTime(.001,t+.11);
+  n.connect(f).connect(g).connect(master);n.start(t,Math.random()*.8,.12);
+  const o=ac.createOscillator(),og=ac.createGain();o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(45,t+.1);
+  og.gain.setValueAtTime(loud*.7,t);og.gain.exponentialRampToValueAtTime(.001,t+.12);o.connect(og).connect(master);o.start(t);o.stop(t+.13);
+}
+function backfire(n){
+  if(popWait>ac.currentTime)return;popWait=ac.currentTime+.45;
+  let at=ac.currentTime+.04;for(let i=0;i<n;i++){pops.push(at);at+=.06+Math.random()*.11}
+}
+function sound(speed,gas,slide,nitro){
   if(!ac)return;const t=ac.currentTime, live=state==='run';
-  const gear=Math.min(4,Math.floor(speed/13)), rpm=(speed-gear*13)/13;
-  const f=45+clamp(rpm,0,1.3)*75+gear*9;
-  o1.frequency.setTargetAtTime(f,t,.05);o2.frequency.setTargetAtTime(f*.503,t,.05);
-  engF.frequency.setTargetAtTime(350+gas*900+speed*8,t,.1);
-  engG.gain.setTargetAtTime(live?(.12+gas*.12)*S.engine/80:0,t,.08);
+  const gear=Math.min(4,Math.floor(speed/13)), target=clamp(gear?.45+(speed-gear*13)/13*.55:speed/13,0,1.15);
+  const on=!!gas;
+  rev+=(Math.max(target,on&&speed<4?.45:.08)-rev)*.18;
+  if(live){
+    if(gear>lastGear&&on)backfire(1);
+    if(hadGas&&!on&&speed>12)backfire(3+Math.floor(Math.random()*4));
+    if(hadNitro&&!nitro)backfire(3);
+  }else pops.length=0;
+  lastGear=gear;hadGas=on;hadNitro=!!nitro;
+  while(pops.length&&t>=pops[0]){pops.shift();bang();flash=t+.08}
+  const f=38+rev*150+(nitro?14:0);
+  o1.frequency.setTargetAtTime(f,t,.04);o2.frequency.setTargetAtTime(f*.502,t,.04);lope.frequency.setTargetAtTime(f*.25,t,.04);
+  engF.frequency.setTargetAtTime(280+rev*1500+(on?1100:0),t,.08);
+  engG.gain.setTargetAtTime(live?(on?.24:.13)*S.engine/80:0,t,.07);
+  hissF.frequency.setTargetAtTime(500+rev*2500,t,.08);
+  hissG.gain.setTargetAtTime(live?(.015+rev*(on?.07:.02)+(nitro?.12:0))*S.engine/80:0,t,.08);
   squealG.gain.setTargetAtTime(live?slide*.35*S.tyres/70:0,t,.06);
 }
 
@@ -1074,7 +1110,8 @@ function frame(now){
     body.rotation.x+=((info.brake?.035:info.gas?-.02:0)-body.rotation.x)*Math.min(1,dt*6);
     for(const w of wheels){w.spin.rotation.x+=info.vf*dt/w.r;if(w.front)w.pivot.rotation.y=-c.steer*.5+clamp(slip*.6,-.5,.5)*(slide>0?-1:0)}
     tailMat.color.set(info.brake?0xff2030:0x7a0010);
-    flames.forEach(f=>{f.visible=!!info.nitro;f.scale.y=.7+Math.random()*.7});
+    const fire=!!ac&&ac.currentTime<flash;
+    flames.forEach(f=>{f.visible=!!info.nitro||fire;f.material.color.set(fire?0xff8a1f:0x4fc8ff);f.scale.y=fire?.5+Math.random()*.9:.7+Math.random()*.7;f.scale.x=f.scale.z=fire?1.5:1});
     // rear wheels leave marks and smoke
     [-halfW,halfW].forEach((side,i)=>{
       const p={x:c.x+fz*side-fx*rearZ,z:c.z-fx*side-fz*rearZ};
@@ -1120,7 +1157,7 @@ function frame(now){
   }
   camera.updateProjectionMatrix();camera.lookAt(look);
   sun.position.set(c.x+sunDir.x,sunDir.y,c.z+sunDir.z);sun.target.position.set(c.x,0,c.z);
-  sound(info.speed,info.gas,slide);
+  sound(info.speed,info.gas,slide,info.nitro);
   if(state!=='menu'){
     $('score').textContent=score.toLocaleString();
     const s=Math.ceil(timeLeft);
