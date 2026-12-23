@@ -476,6 +476,10 @@ function editPads(){
   });
   document.body.append(bar);
 }
+function contact(){
+  const url='https://www.instagram.com/ayoub_0by/';
+  if(location.protocol==='file:')location.href=url;else window.open(url,'_blank','noopener');
+}
 function applySettings(){
   const t=TIMES[data.time]||TIMES.Sunset;
   scene.background=new T.Color(t.sky);scene.fog=new T.Fog(t.sky,t.fog[0],t.fog[1]);
@@ -621,6 +625,7 @@ const SCREENS={
       el('h3',{},'Driving'),range('Steering sensitivity','sens',60,140),pick('Drift assist','assist',['On','Off']),pick('Auto gas','autoGas',['Off','On']),pick('Speed units','units',['km/h','mph']),
       el('h3',{},'Touch buttons'),range('Button size','size',70,130),pick('Layout','side',['Normal','Swapped']),
       btn('Move and resize buttons',editPads,'big'),
+      btn('Contact support: Instagram @ayoub_0by',contact,'big'),
       btn('Toggle full screen',()=>{document.fullscreenElement?document.exitFullscreen():fullscreen()}),
       btn('Restore default settings',()=>{Object.assign(S,DEFSET);persist();applySettings();render()})];
   },
