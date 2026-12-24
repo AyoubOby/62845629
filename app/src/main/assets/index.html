@@ -54,7 +54,7 @@ input[type=range]{width:min(190px,100%);accent-color:var(--hot);touch-action:pan
 .coins{font:400 18px var(--disp);color:var(--cool)}
 .price{color:var(--hot)!important}
 .sw.locked{opacity:.55}
-input[type=text]{font:600 15px var(--body);color:var(--fg);background:var(--panel);border:2px solid #ffffff2e;border-radius:10px;padding:9px 12px;user-select:text;-webkit-user-select:text}
+input[type=text],input[type=password]{font:600 15px var(--body);color:var(--fg);background:var(--panel);border:2px solid #ffffff2e;border-radius:10px;padding:9px 12px;user-select:text;-webkit-user-select:text}
 .stat{display:grid;grid-template-columns:80px 1fr;gap:8px;align-items:center;font-size:12px}
 .stat i{display:block;height:7px;border-radius:4px;background:#ffffff1f;overflow:hidden}
 .stat b{display:block;height:100%;background:var(--cool)}
@@ -433,7 +433,38 @@ data.name=stored.name||'Driver'+(100+Math.random()*900|0);
 data.laps=stored.laps||3;data.level=stored.level||'Normal';
 if(!data.own.cars.includes(data.car))data.car=0;
 if(!data.own.maps.includes(data.map))data.map=0;
-const persist=()=>save('driftking.v2',data);
+/* ---------- player accounts: progress is kept on this device and copied to the server ---------- */
+const PROGRESS=['car','map','time','mode','mods','best','money','own','laps','level'];
+let acct=load('driftking.acct',{}),guest=false,offline=false,acctMsg='',busy=false,pushTimer=0,pushing=null;
+const saveAcct=()=>save('driftking.acct',acct);
+const progress=()=>Object.fromEntries(PROGRESS.map(k=>[k,data[k]]));
+function persist(){
+  save('driftking.v2',data);
+  if(acct.token){acct.dirty=true;acct.rev=(acct.rev||0)+1;saveAcct();clearTimeout(pushTimer);pushTimer=setTimeout(push,1500)}
+}
+async function rpc(fn,args){
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),10000);
+  try{
+    const r=await fetch(SUPA.url.replace('wss:','https:').replace('/realtime/v1/websocket','/rest/v1/rpc/')+fn,
+      {method:'POST',headers:{apikey:SUPA.key,'Content-Type':'application/json'},body:JSON.stringify(args),signal:ctl.signal});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return await r.json();
+  }finally{clearTimeout(timer)}
+}
+// resolves true once the server has the latest progress
+function push(){
+  if(pushing)return pushing.then(push);
+  if(!acct.token||!acct.dirty)return Promise.resolve(true);
+  const rev=acct.rev,token=acct.token;
+  return pushing=rpc('dk_save',{p_token:token,p_data:progress()}).then(r=>{
+    if(r.error==='signed_out'){signedOut('Please sign in again.');return false}
+    if(r.error||token!==acct.token)return false;
+    if(rev===acct.rev){acct.dirty=false;saveAcct()}
+    return true;
+  }).catch(()=>false).finally(()=>pushing=null);
+}
+addEventListener('online',()=>push());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)push()});
 const CAR_PRICE=[0,0,6000,30000,9000,5000,10000,14000,18000,22000,50000,12000];
 const MAP_PRICE=[0,4000,8000,12000,16000];
 const fmt=n=>Math.round(n).toLocaleString('en-US');
@@ -520,7 +551,7 @@ const RIMCOL=['#d7dae6','#2a2c34','#ffc21a','#c98a4a','#e8333f','#1f7aff','#f4f4
 $('touch').hidden=!isTouch;
 
 /* ---------- menus ---------- */
-let screenName='main',garageTab='Cars',setBack='main',view=null,trial=null,mapView=null;
+let typed=['',''],screenName=acct.token?'main':'account',garageTab='Cars',setBack='main',view=null,trial=null,mapView=null;
 const panel=$('panel');
 function el(tag,attrs,...kids){
   const e=document.createElement(tag);
@@ -550,12 +581,28 @@ function trackIcon(m){
   x.lineJoin='round';x.lineWidth=12;x.strokeStyle='#14151c';x.stroke();x.lineWidth=4;x.strokeStyle='#ffcc1f';x.stroke();return c;
 }
 const SCREENS={
+  account(){
+    if(acct.token)return [header('Account'),el('p',{},'Signed in as '+acct.name+'. Your money, cars, maps and best scores are saved to this account.'),
+      el('p',{},acctMsg||(acct.dirty?'Waiting to save online…':'Saved online.')),btn('Sign out',signOut,'big quit')];
+    const name=el('input',{type:'text',maxlength:16,autocomplete:'username',autocapitalize:'off',placeholder:'Player name','aria-label':'Player name'});
+    const pass=el('input',{type:'password',maxlength:72,autocomplete:'current-password',placeholder:'Password (6 or more)','aria-label':'Password'});
+    name.value=typed[0];pass.value=typed[1];
+    name.oninput=()=>typed[0]=name.value;pass.oninput=()=>typed[1]=pass.value;
+    const send=fn=>account(fn,typed[0].trim(),typed[1]);
+    pass.onkeydown=e=>{if(e.key==='Enter')send('dk_signin')};
+    return [el('h1',{},'DRIFT KING'),el('h2',{},'Player account'),name,pass,
+      btn('Sign in',()=>send('dk_signin'),'go'),btn('Create account',()=>send('dk_signup'),'big'),
+      el('p',{},acctMsg),el('p',{},'Remember your password: it cannot be recovered. Do not reuse one from another site.'),
+      offline&&btn('Play offline for now',()=>{guest=true;acctMsg='';go('main')},'big'),
+      PC&&btn('Exit game',()=>window.close(),'big quit')];
+  },
   main(){
     const c=CARS[data.car],m=MAPS[data.map];
     return [el('h1',{},'DRIFT KING'),el('p',{},c.name+' · '+m.name+' · best '+(data.best[m.id]||0).toLocaleString()),
       el('div',{class:'row'},wallet()),
       btn('Play',()=>go('maps'),'go'),btn('Race',()=>{data.mode='race';go('maps')},'big'),btn('Online',()=>go('online'),'big'),btn('Garage',()=>go('garage'),'big'),
-      btn('Settings',()=>{setBack='main';go('settings')},'big'),btn('How to play',()=>go('howto'),'big')];
+      btn('Settings',()=>{setBack='main';go('settings')},'big'),btn('How to play',()=>go('howto'),'big'),
+      btn(acct.token?'Account: '+acct.name:'Sign in',()=>{acctMsg='';typed=['',''];go('account')},'big'),PC&&btn('Exit game',()=>window.close(),'big quit')];
   },
   howto(){
     return [header('How to play'),el('p',{},'Reach about 60 km/h, hold DRIFT while turning, then release it and keep the gas down. Steer the other way to straighten out.'),
@@ -617,7 +664,7 @@ const SCREENS={
     const name=el('input',{type:'text',maxlength:16,value:data.name,'aria-label':'Your name',onchange:e=>{data.name=e.target.value.trim().slice(0,16)||data.name;persist();sendPresence()}});
     if(!net.room){
       const code=el('input',{type:'text',maxlength:20,value:'public','aria-label':'Room code'});
-      return [header('Online'),el('h3',{},'Your name'),name,el('h3',{},'Room code'),code,el('p',{},'Friends who type the same code meet in the same room.'),
+      return [header('Online'),el('h3',{},'Your name'),acct.token?el('p',{},acct.name):name,el('h3',{},'Room code'),code,el('p',{},'Friends who type the same code meet in the same room.'),
         btn('Join room',()=>joinRoom(code.value),'go'),el('p',{},net.status)];
     }
     const list=netPeers(),host=hostPeer(list);
@@ -653,6 +700,50 @@ const SCREENS={
     btn('Settings',()=>{setBack='pause';go('settings')},'big'),btn('Main menu',()=>go('main'),'big')]},
   over(){return [el('h2',{},"Time's up"),el('p',{},overText),btn('Race again',()=>start(mode),'go'),btn('Change map',()=>go('maps'),'big'),btn('Garage',()=>go('garage'),'big'),btn('Main menu',()=>go('main'),'big')]}
 };
+function useProgress(p){
+  const fresh={car:0,map:0,time:'Sunset',mode:'attack',mods:{},best:{},money:1500,own:{cars:[0,1],maps:[0],mods:{}},laps:3,level:'Normal'};
+  Object.assign(data,fresh,Object.fromEntries(PROGRESS.filter(k=>p&&p[k]!==undefined).map(k=>[k,p[k]])));
+  if(!CARS[data.car])data.car=0;if(!MAPS[data.map])data.map=0;
+  view=trial=mapView=null;save('driftking.v2',data);
+  buildMap(MAPS[data.map]);refreshCar();place(0);
+}
+function signedOut(msg){acct={};saveAcct();acctMsg=msg;guest=false;go('account')}
+async function account(fn,name,pass){
+  if(busy)return;
+  if(!name||!pass){acctMsg='Type a name and a password.';render();return}
+  busy=true;acctMsg='Connecting…';render();
+  try{
+    const r=await rpc(fn,{p_name:name,p_pass:pass});
+    offline=false;
+    if(r.error)acctMsg=r.error;
+    else{
+      const saved=r.data&&Object.keys(r.data).length;
+      acct={token:r.token,name:r.name};saveAcct();data.name=r.name;acctMsg='';guest=false;
+      if(saved)useProgress(r.data);else persist();   // a new account keeps what is on this device
+      save('driftking.v2',data);busy=false;go('main');return;
+    }
+  }catch(e){offline=true;acctMsg='Cannot reach the server. Check your internet.'}
+  busy=false;render();
+}
+async function signOut(){
+  if(busy)return;busy=true;acctMsg='Saving…';render();
+  if(await push()){
+    rpc('dk_signout',{p_token:acct.token}).catch(()=>{});
+    useProgress({});data.name='Driver'+(100+Math.random()*900|0);save('driftking.v2',data);
+    busy=false;signedOut('');
+  }else{busy=false;if(acct.token){acctMsg='Not saved yet. Connect to the internet, then sign out.';render()}}
+}
+async function loadAccount(){
+  if(!acct.token)return;
+  data.name=acct.name;
+  if(acct.dirty){push();return}
+  try{
+    const token=acct.token,r=await rpc('dk_load',{p_token:token});
+    if(token!==acct.token||acct.dirty)return;
+    if(r.error==='signed_out')signedOut('Please sign in again.');
+    else if(r.data&&Object.keys(r.data).length&&state==='menu'){useProgress(r.data);render()}
+  }catch(e){}   // offline: keep playing with the copy on this device
+}
 function render(){
   const y=panel.scrollTop,same=panel.dataset.screen===screenName+garageTab;
   panel.replaceChildren(...SCREENS[screenName]().filter(Boolean));
@@ -661,12 +752,13 @@ function render(){
   panel.querySelectorAll('button[disabled]').forEach(b=>b.style.opacity=.5);
 }
 function go(name){
+  if(!acct.token&&!guest)name='account';
   if(screenName==='garage'&&name!=='garage'){view=null;trial=null;refreshCar()}
   if(screenName==='maps'&&name!=='maps'&&mapView!==null){mapView=null;if(MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}}
   screenName=name;
-  if(['main','maps','garage','howto'].includes(name)&&MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}
+  if(['main','maps','garage','howto','account'].includes(name)&&MAP_!==MAPS[data.map]){buildMap(MAPS[data.map]);place(0)}
   if(name==='results'||name==='over')$('play').hidden=true;
-  if(['main','maps','garage','howto','online'].includes(name)||(name==='settings'&&setBack==='main')){
+  if(['main','maps','garage','howto','online','account'].includes(name)||(name==='settings'&&setBack==='main')){
     if(state!=='menu'){state='menu';clearRacers();place(0);car.rotation.set(0,0,0);body.rotation.set(0,0,0);wheels.forEach(w=>w.pivot.rotation.y=0);flames.forEach(f=>f.visible=false)}
     $('play').hidden=true;
   }
@@ -1196,7 +1288,7 @@ function frame(now){
   renderer.render(scene,camera);
 }
 window.__dk={bots(level){data.level=level;laps=3;prog=0;setupBots();raceTime=0;while(raceTime<600&&racers.some(r=>!r.time)){raceTime+=1/60;prog=racers[2].prog;racers.forEach(r=>moveBot(r,1/60))}const t=racers.map(r=>Math.round(r.time));clearRacers();return t},net,get racers(){return racers},get prog(){return prog},get state(){return state},car:car_,data,MAPS,CARS,buildMap,refreshCar,get P(){return P},N,get score(){return score+pending}};
-buildMap(MAPS[data.map]);refreshCar();place(0);applySettings();render();connect();requestAnimationFrame(frame);
+buildMap(MAPS[data.map]);refreshCar();place(0);applySettings();render();connect();loadAccount();requestAnimationFrame(frame);
 })();
 </script>
 
