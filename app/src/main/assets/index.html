@@ -421,7 +421,7 @@ function addSkid(a,b){
 }
 
 /* ---------- saved data and settings ---------- */
-const DEFSET={quality:isTouch?'Medium':'High',vol:70,engine:80,tyres:70,units:'km/h',sens:100,cam:'Near',fov:'Normal',camDist:100,camHigh:100,shake:'On',minimap:'On',autoGas:'Off',assist:'On',size:100,side:'Normal',pos:{}};
+const DEFSET={quality:isTouch?'Medium':'High',vol:70,engine:80,tyres:70,units:'km/h',sens:100,cam:'Near',fov:'Normal',camDist:100,camHigh:100,shake:'On',minimap:'On',autoGas:'Off',assist:'On',size:100,side:'Normal',pos:{},keys:{}};
 const stored=load('driftking.v2',{});
 const data={car:stored.car||0,map:stored.map||0,time:stored.time||'Sunset',mode:stored.mode||'attack',mods:stored.mods||{},best:stored.best||{},set:Object.assign({},DEFSET,stored.set)};
 if(!stored.best){const old=load('driftking.best',0);if(old)data.best.forest=old}
@@ -532,6 +532,7 @@ function contact(){
   if(location.protocol==='file:')location.href=url;else window.open(url,'_blank','noopener');
 }
 function applySettings(){
+  rebind();
   const t=TIMES[data.time]||TIMES.Sunset;
   scene.background=new T.Color(t.sky);scene.fog=new T.Fog(t.sky,t.fog[0],t.fog[1]);
   hemi.intensity=t.hemi;sun.intensity=t.sun;sun.color.set(t.sc);headlight.intensity=t.head;sunDir.set(...t.dir);
@@ -690,10 +691,13 @@ const SCREENS={
       el('h3',{},'Graphics'),pick('Quality','quality',['Low','Medium','High']),pick('Camera','cam',['Near','Far','Top','Hood']),range('Camera distance','camDist',70,150),range('Camera height','camHigh',60,160),pick('Camera shake','shake',['On','Off']),pick('Field of view','fov',['Narrow','Normal','Wide']),pick('Mini map','minimap',['On','Off']),
       el('h3',{},'Sound'),range('Master volume','vol',0,100),range('Engine','engine',0,100),range('Tyre screech','tyres',0,100),
       el('h3',{},'Driving'),range('Steering sensitivity','sens',60,140),pick('Drift assist','assist',['On','Off']),pick('Auto gas','autoGas',['Off','On']),pick('Speed units','units',['km/h','mph']),
-      el('h3',{},'Touch buttons'),range('Button size','size',70,130),pick('Layout','side',['Normal','Swapped']),
-      btn('Move and resize buttons',editPads,'big'),
+      ...(PC?[el('h3',{},'Keyboard'),...ACTIONS.map(([a,label,d])=>{const b=el('button',{type:'button',onclick:e=>{e.stopPropagation();waitKey(a,b)}},keyName(S.keys?.[a]||d));return row(label,b)}),
+        el('p',{},'F11: full screen. Gamepad: RT gas, LT brake, left stick steer, A nitro, X or B drift, Y camera, Back reset, Start pause.')]
+      :[el('h3',{},'Touch buttons'),range('Button size','size',70,130),pick('Layout','side',['Normal','Swapped']),
+      btn('Move and resize buttons',editPads,'big')]),
       btn('Contact support: Instagram @ayoub_0by',contact,'big'),
       btn('Toggle full screen',()=>{document.fullscreenElement?document.exitFullscreen():fullscreen()}),
+      PC&&btn('Exit game',()=>window.close(),'big quit'),
       btn('Restore default settings',()=>{Object.assign(S,DEFSET);persist();applySettings();render()})];
   },
   pause(){return [el('h2',{},'Paused'),el('p',{},'Score '+score.toLocaleString()),btn('Resume',togglePause,'go'),mode!=='online'&&btn('Restart',()=>start(mode),'big'),
@@ -768,11 +772,47 @@ function fullscreen(){try{document.documentElement.requestFullscreen?.().then(()
 
 /* ---------- input ---------- */
 const keys={}, touch={};
-const BIND={KeyW:'gas',ArrowUp:'gas',KeyS:'brake',ArrowDown:'brake',KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',Space:'hand',ShiftLeft:'nitro',ShiftRight:'nitro'};
+/* ---------- keyboard (rebindable) and gamepad ---------- */
+const PC=navigator.userAgent.includes('Electron');
+const ACTIONS=[['gas','Accelerate','KeyW','ArrowUp'],['brake','Brake / reverse','KeyS','ArrowDown'],['left','Steer left','KeyA','ArrowLeft'],['right','Steer right','KeyD','ArrowRight'],['hand','Drift (handbrake)','Space'],['nitro','Nitro','ShiftLeft','ShiftRight'],['camera','Change camera','KeyC'],['reset','Reset car','KeyR'],['pause','Pause (Esc also works)','KeyP']];
+let BIND={};const gp={};
+function rebind(){
+  BIND={};const own=S.keys||{},used=new Set(ACTIONS.map(([a,,d])=>own[a]||d));
+  for(const [a,,d,alt] of ACTIONS){BIND[own[a]||d]=a;if(alt&&!used.has(alt))BIND[alt]=a}
+}
+const keyName=c=>({Space:'Space',ShiftLeft:'Left Shift',ShiftRight:'Right Shift',ControlLeft:'Left Ctrl',ControlRight:'Right Ctrl',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→'}[c]||c.replace(/^(Key|Digit)/,'').replace('Numpad','Num '));
+function waitKey(action,button){
+  button.textContent='Press a key…';
+  const stop=()=>{removeEventListener('keydown',got,true);removeEventListener('pointerdown',cancel,true)};
+  const cancel=()=>{stop();render()};
+  const got=e=>{
+    e.preventDefault();e.stopImmediatePropagation();stop();
+    if(e.code&&!['Escape','F11'].includes(e.code)){
+      const now=Object.fromEntries(ACTIONS.map(([a,,d])=>[a,S.keys?.[a]||d]));
+      const other=Object.keys(now).find(a=>now[a]===e.code);
+      if(other)now[other]=now[action];   // swap so no key does two things
+      now[action]=e.code;S.keys=now;persist();rebind();
+    }
+    render();
+  };
+  addEventListener('keydown',got,true);addEventListener('pointerdown',cancel,true);
+}
+let gpPrev={};
+function pollPad(){
+  requestAnimationFrame(pollPad);
+  const g=[...(navigator.getGamepads?.()||[])].find(x=>x&&x.mapping==='standard');
+  const on=i=>!!g&&(g.buttons[i]?.pressed||g.buttons[i]?.value>.2),x=g?g.axes[0]:0;
+  Object.assign(gp,{gas:on(7),brake:on(6),left:x<-.3||on(14),right:x>.3||on(15),nitro:on(0),hand:on(1)||on(2)});
+  const now={camera:on(3),reset:on(8),pause:on(9)};
+  if(now.pause&&!gpPrev.pause&&(state==='run'||(state==='pause'&&screenName==='pause')))togglePause();
+  if(state==='run'){if(now.camera&&!gpPrev.camera)cycleCam();if(now.reset&&!gpPrev.reset)respawn()}
+  gpPrev=now;
+}
+requestAnimationFrame(pollPad);
 const cycleCam=()=>{const a=['Near','Far','Top','Hood'];S.cam=a[(a.indexOf(S.cam)+1)%4];persist()};
 addEventListener('keydown',e=>{
-  if(e.target.tagName==='INPUT'&&e.target.type==='text')return;
-  if(e.code==='Escape'||e.code==='KeyP'){
+  if(e.target.tagName==='INPUT'&&['text','password'].includes(e.target.type))return;
+  if(e.code==='Escape'||BIND[e.code]==='pause'){
     if(e.repeat)return;
     if(state==='run'||(state==='pause'&&screenName==='pause'))togglePause();
     else if(screenName==='settings')go(setBack);
@@ -782,8 +822,8 @@ addEventListener('keydown',e=>{
   if(state!=='run')return;
   if(BIND[e.code]){keys[BIND[e.code]]=true;e.preventDefault()}
   if(e.repeat)return;
-  if(e.code==='KeyC')cycleCam();
-  if(e.code==='KeyR')respawn();
+  if(BIND[e.code]==='camera')cycleCam();
+  if(BIND[e.code]==='reset')respawn();
 });
 addEventListener('keyup',e=>{if(BIND[e.code])keys[BIND[e.code]]=false});
 const fingers=new Map();
@@ -1104,7 +1144,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){if(state==
 /* ---------- physics ---------- */
 let slip=0,slide=0;
 function step(dt){
-  const c=car_, k=a=>keys[a]||touch[a]?1:0;
+  const c=car_, k=a=>keys[a]||touch[a]||gp[a]?1:0;
   if(countdown>0){
     const before=Math.ceil(countdown-.5);countdown-=dt;const now=Math.ceil(countdown-.5);
     if(now!==before&&now>0)toast(String(now),'var(--hot)');
