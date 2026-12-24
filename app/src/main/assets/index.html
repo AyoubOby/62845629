@@ -73,6 +73,26 @@ input[type=text]{font:600 15px var(--body);color:var(--fg);background:var(--pane
 #rst{position:absolute;pointer-events:auto;left:calc(14px + env(safe-area-inset-left,0px));top:42%}
 @media (orientation:portrait){.screen{align-items:flex-end}.panel{width:100%;max-height:58%}.panel.wide{max-height:100%}#speedo{bottom:calc(230px + env(safe-area-inset-bottom,0px))}#map{width:96px;height:96px}}
 @media (max-height:500px){.stats{display:grid;grid-template-columns:1fr 1fr}.stats .stat{grid-template-columns:74px 1fr;font-size:11px}#map{width:88px;height:88px}h1{font-size:34px}.panel{gap:7px;padding:10px}.big{padding:8px 12px;font-size:16px}}
+/* menu restyle */
+.screen .panel{background:linear-gradient(160deg,#1c1f3af2,#0b0c18e6);border:1px solid #ffffff14;border-top:4px solid var(--hot);border-radius:6px 22px 6px 22px;padding:20px;box-shadow:0 18px 50px #000a}
+.screen button{border-width:1px;border-color:#ffffff1f;background:#ffffff0d;border-radius:4px 12px 4px 12px;transition:transform .12s,background .12s,border-color .12s}
+.screen button:hover{background:#ffffff1c;border-color:var(--cool);transform:translateX(3px)}
+.screen button:active{transform:scale(.97)}
+.screen .big{position:relative;padding-left:20px;letter-spacing:.04em;text-transform:uppercase;font-size:16px}
+.screen .big::before{content:"";position:absolute;left:0;top:22%;bottom:22%;width:4px;background:var(--cool)}
+.screen .go{background:linear-gradient(95deg,#ffcc1f,#ff7a3d);border:0;color:#1a0f00;letter-spacing:.14em;text-transform:uppercase;box-shadow:0 6px 22px #ff7a3d55}
+.screen .go:hover{filter:brightness(1.1)}
+.screen .opt[aria-pressed="true"],.screen .card[aria-pressed="true"]{border-color:var(--hot);background:#ffcc1f26}
+.screen h3{border-bottom:1px solid #ffffff1a;padding-bottom:4px;color:var(--cool);margin-top:10px}
+.panel:has(h1){display:grid;grid-template-columns:1fr 1fr;align-content:safe center;margin:auto 0}
+.panel:has(input[type=password])>*{grid-column:1/-1!important}
+@media (max-height:500px){h1{font-size:30px}.screen .big{font-size:14px;padding-top:9px;padding-bottom:9px}.screen .go{padding:8px 16px;font-size:16px}}
+.panel:has(h1)>*{grid-column:1/-1}
+.panel:has(h1)>.big{grid-column:auto}
+.screen .quit{color:#ff8a94}
+.screen .quit::before{background:var(--bad)}
+.screen .quit:hover{border-color:var(--bad);background:#ff4d5e22}
+@media (max-height:500px){.screen .panel{padding:10px}.panel:has(h1){gap:6px}}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Russo+One&family=Inter:wght@400;600&display=swap">
 <canvas id="game"></canvas>
